@@ -1,5 +1,6 @@
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -9,6 +10,8 @@ from .models import (
     Terreno,
     Vivienda,
     PuntoAcceso,
+    Autorizacion,
+    IntentoAcceso,
 )
 
 
@@ -402,7 +405,7 @@ class PermisosPorTerrenoApiTests(APITestCase):
 
         ids = [
             item["id"]
-            for item in response.data
+            for item in response.data["results"]
         ]
 
         self.assertEqual(
@@ -476,7 +479,7 @@ class PermisosPorTerrenoApiTests(APITestCase):
 
         ids = [
             item["id"]
-            for item in response.data
+            for item in response.data["results"]
         ]
 
         self.assertEqual(
@@ -544,7 +547,7 @@ class PermisosPorTerrenoApiTests(APITestCase):
 
         ids = [
             item["id"]
-            for item in response.data
+            for item in response.data["results"]
         ]
 
         self.assertEqual(
@@ -635,7 +638,7 @@ class PermisosPorTerrenoApiTests(APITestCase):
 
         ids = [
             item["id"]
-            for item in response.data
+            for item in response.data["results"]
         ]
 
         self.assertIn(
@@ -678,7 +681,7 @@ class PermisosPorTerrenoApiTests(APITestCase):
         )
 
         self.assertEqual(
-            response_list.data,
+            response_list.data["results"],
             []
         )
 
@@ -695,3 +698,272 @@ class PermisosPorTerrenoApiTests(APITestCase):
             response_create.status_code,
             status.HTTP_403_FORBIDDEN
         )
+
+
+class IntentosAccesoApiTests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="acceso_residente",
+            password="TestPassword123!",
+        )
+        self.persona = Persona.objects.create(
+            rut="66666666-6",
+            nombre="Residente",
+            apellido="Acceso",
+            email="residente_acceso@example.com",
+            usuario=self.user,
+        )
+        self.terreno = Terreno.objects.create(
+            nombre="Terreno acceso",
+            direccion="Direccion acceso",
+            administrador=Persona.objects.create(
+                rut="77777777-7",
+                nombre="Admin",
+                apellido="Acceso",
+                email="admin_acceso@example.com",
+            ),
+        )
+        self.acceso = PuntoAcceso.objects.create(
+            codigo="ACCESO-TEST",
+            nombre="Acceso de prueba",
+            terreno=self.terreno,
+        )
+        self.otra_persona = Persona.objects.create(
+            rut="88888888-8",
+            nombre="Otra",
+            apellido="Persona",
+            email="otra_persona@example.com",
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_post_uses_authenticated_person_and_server_decision(self):
+        Autorizacion.objects.create(
+            persona=self.persona,
+            acceso=self.acceso,
+            activa=True,
+        )
+
+        response = self.client.post(
+            "/api/intentos-acceso/",
+            {
+                "acceso": self.acceso.pk,
+                "persona": self.otra_persona.pk,
+                "resultado": "denegado",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["persona"], self.persona.pk)
+        self.assertEqual(response.data["resultado"], "permitido")
+        self.assertEqual(IntentoAcceso.objects.count(), 1)
+
+    def test_denied_attempt_is_persisted(self):
+        response = self.client.post(
+            "/api/intentos-acceso/",
+            {"acceso": self.acceso.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["resultado"], "denegado")
+        self.assertEqual(IntentoAcceso.objects.count(), 1)
+
+    def test_disabled_access_denies_even_with_active_authorization(self):
+        Autorizacion.objects.create(
+            persona=self.persona,
+            acceso=self.acceso,
+            activa=True,
+        )
+        self.acceso.habilitado = False
+        self.acceso.save(update_fields=["habilitado"])
+
+        response = self.client.post(
+            "/api/intentos-acceso/",
+            {"acceso": self.acceso.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["resultado"], "denegado")
+        self.assertEqual(response.data["motivo"], "Punto de acceso deshabilitado")
+
+    def test_missing_person_access_and_unknown_access_errors(self):
+        self.client.force_authenticate(
+            user=User.objects.create_user(username="sin_persona"),
+        )
+        response = self.client.post(
+            "/api/intentos-acceso/",
+            {"acceso": self.acceso.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.client.force_authenticate(user=self.user)
+        missing = self.client.post(
+            "/api/intentos-acceso/",
+            {},
+            format="json",
+        )
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        unknown = self.client.post(
+            "/api/intentos-acceso/",
+            {"acceso": 999999},
+            format="json",
+        )
+        self.assertEqual(unknown.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_history_is_limited_to_own_attempts_and_filters_accumulate(self):
+        vivienda = Vivienda.objects.create(
+            codigo_unidad="VIVIENDA-OWNER",
+            direccion_interna="Vivienda del residente",
+            terreno=self.terreno,
+        )
+        vivienda.propietarios.add(self.persona)
+        own = IntentoAcceso.objects.create(
+            persona=self.persona,
+            acceso=self.acceso,
+            resultado=IntentoAcceso.Resultado.PERMITIDO,
+            motivo="Autorización vigente",
+        )
+        IntentoAcceso.objects.create(
+            persona=self.otra_persona,
+            acceso=self.acceso,
+            resultado=IntentoAcceso.Resultado.DENEGADO,
+            motivo="Sin autorización",
+        )
+
+        response = self.client.get(
+            "/api/intentos-acceso/",
+            {
+                "persona": self.otra_persona.pk,
+                "acceso": self.acceso.pk,
+                "resultado": "permitido",
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+        own_response = self.client.get(
+            "/api/intentos-acceso/",
+            {"resultado": "permitido"},
+        )
+        self.assertEqual(own_response.data["count"], 1)
+        self.assertEqual(own_response.data["results"][0]["id"], own.pk)
+
+    def test_admin_history_is_scoped_to_managed_terrain_and_paginated(self):
+        admin_user = User.objects.create_user(username="admin_historial")
+        admin_persona = Persona.objects.create(
+            rut="99999999-8",
+            nombre="Admin",
+            apellido="Historial",
+            email="admin_historial@example.com",
+            usuario=admin_user,
+        )
+        self.terreno.administrador = admin_persona
+        self.terreno.save(update_fields=["administrador"])
+
+        for i in range(11):
+            IntentoAcceso.objects.create(
+                persona=self.persona,
+                acceso=self.acceso,
+                resultado=IntentoAcceso.Resultado.PERMITIDO,
+                motivo=f"Intento {i}",
+            )
+
+        otro_terreno = Terreno.objects.create(
+            nombre="Terreno fuera de alcance",
+            direccion="Otra direccion",
+            administrador=Persona.objects.create(
+                rut="12121212-1",
+                nombre="Admin",
+                apellido="Otro",
+                email="admin_otro@example.com",
+            ),
+        )
+        otro_acceso = PuntoAcceso.objects.create(
+            codigo="ACCESO-OTRO",
+            nombre="Otro acceso",
+            terreno=otro_terreno,
+        )
+        IntentoAcceso.objects.create(
+            persona=self.persona,
+            acceso=otro_acceso,
+            resultado=IntentoAcceso.Resultado.PERMITIDO,
+            motivo="Fuera de alcance",
+        )
+
+        self.client.force_authenticate(user=admin_user)
+        primera = self.client.get("/api/intentos-acceso/?page=1")
+        segunda = self.client.get("/api/intentos-acceso/?page=2")
+
+        self.assertEqual(primera.status_code, status.HTTP_200_OK)
+        self.assertEqual(segunda.status_code, status.HTTP_200_OK)
+        self.assertEqual(primera.data["count"], 11)
+        self.assertEqual(len(primera.data["results"]), 10)
+        self.assertEqual(len(segunda.data["results"]), 1)
+        self.assertTrue(
+            all(item["acceso"] == self.acceso.pk
+                for item in primera.data["results"])
+        )
+
+    def test_unauthenticated_post_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.post(
+            "/api/intentos-acceso/",
+            {"acceso": self.acceso.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class SeedDataCommandTests(APITestCase):
+
+    def test_seed_command_is_idempotent_and_creates_required_profiles(self):
+        call_command("seed_data", verbosity=0)
+        call_command("seed", verbosity=0)
+
+        self.assertEqual(Persona.objects.count(), 103)
+        self.assertEqual(Terreno.objects.count(), 100)
+        self.assertEqual(Vivienda.objects.count(), 100)
+        self.assertEqual(PuntoAcceso.objects.count(), 100)
+        self.assertEqual(User.objects.count(), 4)
+        self.assertEqual(Autorizacion.objects.count(), 2)
+        self.assertEqual(IntentoAcceso.objects.count(), 19)
+
+        acceso = PuntoAcceso.objects.get(codigo="ACCESO-001")
+        residente = Persona.objects.get(usuario__username="residente_ok")
+        residente_sin_permiso = Persona.objects.get(
+            usuario__username="residente_sin_permiso",
+        )
+        trabajador = Persona.objects.get(usuario__username="trabajador_ok")
+        administrador = User.objects.get(username="admin_terreno")
+
+        self.assertTrue(residente.viviendas.exists())
+        self.assertTrue(residente_sin_permiso.viviendas.exists())
+        self.assertFalse(trabajador.viviendas.exists())
+        self.assertTrue(
+            Autorizacion.objects.filter(
+                persona=residente,
+                acceso=acceso,
+                activa=True,
+            ).exists()
+        )
+        self.assertFalse(
+            Autorizacion.objects.filter(
+                persona=residente_sin_permiso,
+                acceso=acceso,
+            ).exists()
+        )
+        self.assertTrue(
+            Autorizacion.objects.filter(
+                persona=trabajador,
+                acceso=acceso,
+                activa=True,
+            ).exists()
+        )
+        self.assertEqual(administrador.persona.terrenos_administrados.count(), 1)
+        self.assertTrue(administrador.check_password("TestPassword123!"))

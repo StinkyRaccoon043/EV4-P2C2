@@ -16,6 +16,7 @@ from inventory.views import (
     ViviendaViewSet,
     TerrenoViewSet,
     PuntoAccesoViewSet,
+    IntentoAccesoListCreateView,
 )
 
 
@@ -82,6 +83,12 @@ urlpatterns = [
         "api/token/verify/",
         TokenVerifyView.as_view(),
         name="token_verify"
+    ),
+
+    path(
+        "api/intentos-acceso/",
+        IntentoAccesoListCreateView.as_view(),
+        name="intentos-acceso",
     ),
 
     # API principal
