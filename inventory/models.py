@@ -115,6 +115,7 @@ class PuntoAcceso(models.Model):
     )
 
     activo = models.BooleanField(default=True)
+    habilitado = models.BooleanField(default=True)
 
     class Meta:
         constraints = [
@@ -142,6 +143,63 @@ class PuntoAcceso(models.Model):
 
     def __str__(self):
         return f"{self.codigo} - {self.nombre}"
+
+
+class Autorizacion(models.Model):
+    persona = models.ForeignKey(
+        Persona,
+        on_delete=models.CASCADE,
+        related_name="autorizaciones",
+    )
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.CASCADE,
+        related_name="autorizaciones",
+    )
+    activa = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["persona", "acceso"],
+                name="uniq_autorizacion_persona_acceso",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.persona} - {self.acceso}"
+
+
+class IntentoAcceso(models.Model):
+    class Resultado(models.TextChoices):
+        PERMITIDO = "permitido", "Permitido"
+        DENEGADO = "denegado", "Denegado"
+
+    persona = models.ForeignKey(
+        Persona,
+        on_delete=models.PROTECT,
+        related_name="intentos_acceso",
+    )
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.PROTECT,
+        related_name="intentos_acceso",
+    )
+    fecha = models.DateTimeField(
+        default=timezone.now,
+        editable=False,
+    )
+    resultado = models.CharField(
+        max_length=10,
+        choices=Resultado.choices,
+    )
+    motivo = models.CharField(max_length=255)
+
+    class Meta:
+        ordering = ["-fecha", "-id"]
+
+    def __str__(self):
+        return f"{self.fecha} - {self.persona} - {self.resultado}"
 
 
 class ParticipacionVivienda(models.Model):

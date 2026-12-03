@@ -8,6 +8,8 @@ from .models import (
     Vivienda,
     PuntoAcceso,
     ParticipacionVivienda,
+    Autorizacion,
+    IntentoAcceso,
 )
 
 
@@ -96,3 +98,19 @@ class ParticipacionViviendaAdmin(admin.ModelAdmin):
 class EquipmentAdmin(admin.ModelAdmin):
 
     list_display = ("code", "name", "is_available")
+
+
+@admin.register(Autorizacion)
+class AutorizacionAdmin(admin.ModelAdmin):
+
+    list_display = ("persona", "acceso", "activa")
+    list_filter = ("activa",)
+    search_fields = ("persona__rut", "acceso__codigo")
+
+
+@admin.register(IntentoAcceso)
+class IntentoAccesoAdmin(admin.ModelAdmin):
+
+    list_display = ("fecha", "persona", "acceso", "resultado", "motivo")
+    list_filter = ("resultado", "fecha")
+    search_fields = ("persona__rut", "acceso__codigo", "motivo")
