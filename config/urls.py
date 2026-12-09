@@ -1,4 +1,3 @@
-
 from django.contrib import admin
 from django.urls import include, path
 
@@ -9,6 +8,8 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
     TokenVerifyView,
 )
+
+from inventory.info_views import InfoProyectoView
 
 from inventory.views import (
     EquipmentViewSet,
@@ -27,64 +28,71 @@ router = DefaultRouter()
 router.register(
     "equipos",
     EquipmentViewSet,
-    basename="equipo"
+    basename="equipo",
 )
 
 router.register(
     "personas",
     PersonaViewSet,
-    basename="persona"
+    basename="persona",
 )
 
 router.register(
     "viviendas",
     ViviendaViewSet,
-    basename="vivienda"
+    basename="vivienda",
 )
 
 router.register(
     "terrenos",
     TerrenoViewSet,
-    basename="terreno"
+    basename="terreno",
 )
 
 router.register(
     "puntos-acceso",
     PuntoAccesoViewSet,
-    basename="punto-acceso"
+    basename="punto-acceso",
 )
 
 
 # URLS
 
 urlpatterns = [
-
     path(
         "admin/",
-        admin.site.urls
+        admin.site.urls,
     ),
 
-    # JWT: obtener Access y Refresh Token
+    # Información pública del proyecto
+    path(
+        "api/info/",
+        InfoProyectoView.as_view(),
+        name="api-info",
+    ),
+
+    # JWT: obtener access y refresh token
     path(
         "api/token/",
         TokenObtainPairView.as_view(),
-        name="token_obtain_pair"
+        name="token_obtain_pair",
     ),
 
-    # JWT: renovar Access Token
+    # JWT: renovar access token
     path(
         "api/token/refresh/",
         TokenRefreshView.as_view(),
-        name="token_refresh"
+        name="token_refresh",
     ),
 
     # JWT: verificar token
     path(
         "api/token/verify/",
         TokenVerifyView.as_view(),
-        name="token_verify"
+        name="token_verify",
     ),
 
+    # Historial y registro de intentos
     path(
         "api/intentos-acceso/",
         IntentoAccesoListCreateView.as_view(),
@@ -94,7 +102,6 @@ urlpatterns = [
     # API principal
     path(
         "api/",
-        include(router.urls)
+        include(router.urls),
     ),
-
 ]
