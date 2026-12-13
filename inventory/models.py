@@ -28,7 +28,7 @@ class Persona(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="persona"
+        related_name="persona",
     )
 
     def __str__(self):
@@ -42,7 +42,7 @@ class Terreno(models.Model):
     administrador = models.ForeignKey(
         Persona,
         on_delete=models.PROTECT,
-        related_name="terrenos_administrados"
+        related_name="terrenos_administrados",
     )
 
     activo = models.BooleanField(default=True)
@@ -60,7 +60,7 @@ class Vivienda(models.Model):
         on_delete=models.PROTECT,
         related_name="viviendas",
         null=True,
-        blank=True
+        blank=True,
     )
 
     propietarios = models.ManyToManyField(
@@ -91,19 +91,19 @@ class PuntoAcceso(models.Model):
     tipo = models.CharField(
         max_length=20,
         choices=Tipo.choices,
-        default=Tipo.PORTON
+        default=Tipo.PORTON,
     )
 
     alcance = models.CharField(
         max_length=20,
         choices=Alcance.choices,
-        default=Alcance.COMUN
+        default=Alcance.COMUN,
     )
 
     terreno = models.ForeignKey(
         Terreno,
         on_delete=models.PROTECT,
-        related_name="puntos_acceso"
+        related_name="puntos_acceso",
     )
 
     vivienda = models.ForeignKey(
@@ -111,7 +111,7 @@ class PuntoAcceso(models.Model):
         on_delete=models.PROTECT,
         related_name="puntos_acceso",
         null=True,
-        blank=True
+        blank=True,
     )
 
     activo = models.BooleanField(default=True)
@@ -121,7 +121,7 @@ class PuntoAcceso(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["terreno", "codigo"],
-                name="uniq_codigo_punto_acceso_terreno"
+                name="uniq_codigo_punto_acceso_terreno",
             )
         ]
 
@@ -151,11 +151,13 @@ class Autorizacion(models.Model):
         on_delete=models.CASCADE,
         related_name="autorizaciones",
     )
+
     acceso = models.ForeignKey(
         PuntoAcceso,
         on_delete=models.CASCADE,
         related_name="autorizaciones",
     )
+
     activa = models.BooleanField(default=True)
 
     class Meta:
@@ -171,28 +173,47 @@ class Autorizacion(models.Model):
 
 
 class IntentoAcceso(models.Model):
+
     class Resultado(models.TextChoices):
         PERMITIDO = "permitido", "Permitido"
         DENEGADO = "denegado", "Denegado"
+
+    # Nuevo: identificar el medio de ingreso
+    class Medio(models.TextChoices):
+        UID = "uid", "Credencial UID"
+        MOVIL = "movil", "Móvil"
+        QR = "qr", "Invitación QR"
 
     persona = models.ForeignKey(
         Persona,
         on_delete=models.PROTECT,
         related_name="intentos_acceso",
+        null=True,
+        blank=True,
     )
+
     acceso = models.ForeignKey(
         PuntoAcceso,
         on_delete=models.PROTECT,
         related_name="intentos_acceso",
     )
+
     fecha = models.DateTimeField(
         default=timezone.now,
         editable=False,
     )
+
+    medio = models.CharField(
+        max_length=10,
+        choices=Medio.choices,
+        default=Medio.MOVIL,
+    )
+
     resultado = models.CharField(
         max_length=10,
         choices=Resultado.choices,
     )
+
     motivo = models.CharField(max_length=255)
 
     class Meta:
@@ -207,7 +228,7 @@ class ParticipacionVivienda(models.Model):
     class Rol(models.TextChoices):
         PROPIETARIO_ADMINISTRADOR = (
             "PROPIETARIO_ADMINISTRADOR",
-            "Propietario administrador"
+            "Propietario administrador",
         )
         PROPIETARIO = "PROPIETARIO", "Propietario"
         ARRENDATARIO = "ARRENDATARIO", "Arrendatario"
@@ -216,29 +237,29 @@ class ParticipacionVivienda(models.Model):
     persona = models.ForeignKey(
         Persona,
         on_delete=models.PROTECT,
-        related_name="participaciones"
+        related_name="participaciones",
     )
 
     vivienda = models.ForeignKey(
         Vivienda,
         on_delete=models.PROTECT,
-        related_name="participaciones"
+        related_name="participaciones",
     )
 
     rol = models.CharField(
         max_length=30,
-        choices=Rol.choices
+        choices=Rol.choices,
     )
 
     activa = models.BooleanField(default=True)
 
     fecha_inicio = models.DateField(
-        default=timezone.localdate
+        default=timezone.localdate,
     )
 
     fecha_fin = models.DateField(
         null=True,
-        blank=True
+        blank=True,
     )
 
     class Meta:
@@ -246,16 +267,16 @@ class ParticipacionVivienda(models.Model):
             models.UniqueConstraint(
                 fields=["persona", "vivienda"],
                 condition=Q(activa=True),
-                name="uniq_participacion_activa"
+                name="uniq_participacion_activa",
             ),
             models.UniqueConstraint(
                 fields=["vivienda"],
                 condition=Q(
                     activa=True,
-                    rol="PROPIETARIO_ADMINISTRADOR"
+                    rol="PROPIETARIO_ADMINISTRADOR",
                 ),
-                name="uniq_admin_vivienda_activo"
-            )
+                name="uniq_admin_vivienda_activo",
+            ),
         ]
 
     def __str__(self):
@@ -263,3 +284,80 @@ class ParticipacionVivienda(models.Model):
             f"{self.persona} - {self.vivienda} "
             f"({self.get_rol_display()})"
         )
+
+
+# ==========================================
+# NUEVOS MODELOS SUMATIVA IV - ACCESO RFID
+# ==========================================
+
+
+class CredencialUID(models.Model):
+
+    class Estado(models.TextChoices):
+        ACTIVA = "activa", "Activa"
+        BLOQUEADA = "bloqueada", "Bloqueada"
+
+    uid = models.CharField(
+        max_length=64,
+        unique=True,
+    )
+
+    persona = models.ForeignKey(
+        Persona,
+        on_delete=models.PROTECT,
+        related_name="credenciales_uid",
+    )
+
+    estado = models.CharField(
+        max_length=10,
+        choices=Estado.choices,
+        default=Estado.ACTIVA,
+    )
+
+    creada_en = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    class Meta:
+        ordering = ["id"]
+
+    def clean(self):
+        if not self.uid or len(self.uid.strip()) < 4:
+            raise ValidationError({
+                "uid": "El UID debe tener al menos 4 caracteres."
+            })
+
+    def save(self, *args, **kwargs):
+        self.uid = self.uid.strip().upper()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Credencial {self.pk} ({self.estado})"
+
+
+class LectorAcceso(models.Model):
+
+    codigo = models.CharField(
+        max_length=50,
+        unique=True,
+    )
+
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.PROTECT,
+        related_name="lectores_uid",
+    )
+
+    clave_hash = models.CharField(
+        max_length=255,
+    )
+
+    activo = models.BooleanField(
+        default=True,
+    )
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.codigo} - {self.acceso}"
