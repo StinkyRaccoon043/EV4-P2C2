@@ -9,6 +9,7 @@ from .models import (
     Terreno,
     PuntoAcceso,
     ParticipacionVivienda,
+    IntentoAcceso,
 )
 
 
@@ -142,6 +143,7 @@ class PuntoAccesoSerializer(serializers.ModelSerializer):
             "terreno",
             "vivienda",
             "activo",
+            "habilitado",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -218,3 +220,33 @@ class ParticipacionViviendaSerializer(serializers.ModelSerializer):
         ]
 
         read_only_fields = fields
+
+
+class IntentoAccesoSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntentoAcceso
+        fields = [
+            "id",
+            "persona",
+            "acceso",
+            "fecha",
+            "resultado",
+            "motivo",
+        ]
+        read_only_fields = fields
+
+
+class CrearIntentoAccesoSerializer(serializers.Serializer):
+    acceso = serializers.IntegerField(min_value=1)
+
+
+class FiltrosIntentoAccesoSerializer(serializers.Serializer):
+    persona = serializers.IntegerField(min_value=1, required=False)
+    acceso = serializers.IntegerField(min_value=1, required=False)
+    resultado = serializers.ChoiceField(
+        choices=IntentoAcceso.Resultado.choices,
+        required=False,
+    )
+    fecha_desde = serializers.DateField(required=False)
+    fecha_hasta = serializers.DateField(required=False)
