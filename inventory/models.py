@@ -1,10 +1,36 @@
 
+import secrets
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
+
+# ==========================================
+# FUNCIONES AUXILIARES
+# ==========================================
+
+def generar_codigo_invitacion():
+    """
+    Genera un codigo aleatorio seguro para una invitacion QR.
+    """
+    return secrets.token_urlsafe(32)
+
+
+def validar_duracion():
+    return [
+        MinValueValidator(1),
+        MaxValueValidator(1440),
+    ]
+
+
+# ==========================================
+# MODELOS EXISTENTES
+# ==========================================
 
 class Equipment(models.Model):
     code = models.CharField(max_length=20, unique=True)
@@ -128,17 +154,26 @@ class PuntoAcceso(models.Model):
     def clean(self):
         if self.alcance == self.Alcance.COMUN and self.vivienda_id:
             raise ValidationError({
-                "vivienda": "Un acceso común no debe asociarse a una vivienda."
+                "vivienda": (
+                    "Un acceso común no debe asociarse a una vivienda."
+                )
             })
 
         if self.alcance == self.Alcance.PRIVADO and not self.vivienda_id:
             raise ValidationError({
-                "vivienda": "Un acceso privado debe pertenecer a una vivienda."
+                "vivienda": (
+                    "Un acceso privado debe pertenecer a una vivienda."
+                )
             })
 
-        if self.vivienda_id and self.vivienda.terreno_id != self.terreno_id:
+        if (
+            self.vivienda_id
+            and self.vivienda.terreno_id != self.terreno_id
+        ):
             raise ValidationError({
-                "vivienda": "La vivienda debe pertenecer al mismo terreno."
+                "vivienda": (
+                    "La vivienda debe pertenecer al mismo terreno."
+                )
             })
 
     def __str__(self):
@@ -178,7 +213,6 @@ class IntentoAcceso(models.Model):
         PERMITIDO = "permitido", "Permitido"
         DENEGADO = "denegado", "Denegado"
 
-    # Nuevo: identificar el medio de ingreso
     class Medio(models.TextChoices):
         UID = "uid", "Credencial UID"
         MOVIL = "movil", "Móvil"
@@ -216,11 +250,37 @@ class IntentoAcceso(models.Model):
 
     motivo = models.CharField(max_length=255)
 
+    # Nuevos campos opcionales para ingresos QR.
+    # Se conservan los intentos anteriores de UID y movil.
+    invitacion = models.ForeignKey(
+        "InvitacionQR",
+        on_delete=models.PROTECT,
+        related_name="intentos",
+        null=True,
+        blank=True,
+    )
+
+    nombre_invitado = models.CharField(
+        max_length=120,
+        blank=True,
+    )
+
+    solicitante = models.ForeignKey(
+        Persona,
+        on_delete=models.PROTECT,
+        related_name="intentos_invitaciones",
+        null=True,
+        blank=True,
+    )
+
     class Meta:
         ordering = ["-fecha", "-id"]
 
     def __str__(self):
-        return f"{self.fecha} - {self.persona} - {self.resultado}"
+        return (
+            f"{self.fecha} - {self.persona} "
+            f"- {self.resultado}"
+        )
 
 
 class ParticipacionVivienda(models.Model):
@@ -287,9 +347,8 @@ class ParticipacionVivienda(models.Model):
 
 
 # ==========================================
-# NUEVOS MODELOS SUMATIVA IV - ACCESO RFID
+# ACCESO RFID - UID
 # ==========================================
-
 
 class CredencialUID(models.Model):
 
@@ -361,3 +420,213 @@ class LectorAcceso(models.Model):
 
     def __str__(self):
         return f"{self.codigo} - {self.acceso}"
+
+
+# ==========================================
+# SUMATIVA IV - INVITACIONES QR
+# ==========================================
+
+class ConfiguracionInvitacion(models.Model):
+    """
+    Cada terreno tiene una duracion predeterminada
+    para sus nuevas invitaciones QR.
+    """
+
+    terreno = models.OneToOneField(
+        Terreno,
+        on_delete=models.PROTECT,
+        related_name="configuracion_invitaciones",
+    )
+
+    duracion_minutos = models.PositiveIntegerField(
+        default=30,
+        validators=validar_duracion(),
+    )
+
+    def __str__(self):
+        return (
+            f"{self.terreno.nombre}: "
+            f"{self.duracion_minutos} minutos"
+        )
+
+
+class InvitacionQR(models.Model):
+    """
+    Invitacion personal para un amigo.
+
+    El codigo identifica la invitacion.
+    No se debe copiar al historial de intentos
+    ni mostrar a usuarios sin autorizacion.
+    """
+
+    class Estado(models.TextChoices):
+        VIGENTE = "vigente", "Vigente"
+        UTILIZADA = "utilizada", "Utilizada"
+        REVOCADA = "revocada", "Revocada"
+
+    nombre_invitado = models.CharField(
+        max_length=120,
+    )
+
+    solicitante = models.ForeignKey(
+        Persona,
+        on_delete=models.PROTECT,
+        related_name="invitaciones_emitidas",
+    )
+
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.PROTECT,
+        related_name="invitaciones_qr",
+    )
+
+    codigo_qr = models.CharField(
+        max_length=86,
+        unique=True,
+        default=generar_codigo_invitacion,
+        editable=False,
+    )
+
+    duracion_minutos = models.PositiveIntegerField(
+        default=30,
+        validators=validar_duracion(),
+    )
+
+    creada_en = models.DateTimeField(
+        default=timezone.now,
+        editable=False,
+    )
+
+    vence_en = models.DateTimeField(
+        editable=False,
+    )
+
+    estado = models.CharField(
+        max_length=12,
+        choices=Estado.choices,
+        default=Estado.VIGENTE,
+    )
+
+    utilizada_en = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    revocada_en = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-creada_en", "-id"]
+
+    def save(self, *args, **kwargs):
+        # El vencimiento siempre se calcula en el servidor
+        # desde la emision, no desde el ultimo ajuste.
+        self.vence_en = (
+            self.creada_en
+            + timedelta(minutes=self.duracion_minutos)
+        )
+
+        # Si se guardan campos especificos,
+        # guardar tambien el vencimiento actualizado.
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = (
+                set(kwargs["update_fields"])
+                | {"vence_en"}
+            )
+
+        super().save(*args, **kwargs)
+
+    @property
+    def estado_actual(self):
+        if (
+            self.estado == self.Estado.VIGENTE
+            and self.vence_en <= timezone.now()
+        ):
+            return "vencida"
+
+        return self.estado
+
+    def __str__(self):
+        return (
+            f"Invitacion {self.pk} - "
+            f"{self.nombre_invitado} - "
+            f"{self.estado_actual}"
+        )
+
+
+class HistorialCambioDuracion(models.Model):
+    """
+    Auditoria de cambios de duracion:
+    guarda quien modifico, cuando y los valores.
+    """
+
+    class Tipo(models.TextChoices):
+        PREDETERMINADA = (
+            "predeterminada",
+            "Duracion predeterminada",
+        )
+        INVITACION = (
+            "invitacion",
+            "Duracion de invitacion",
+        )
+
+    terreno = models.ForeignKey(
+        Terreno,
+        on_delete=models.PROTECT,
+        related_name="cambios_duracion",
+    )
+
+    invitacion = models.ForeignKey(
+        InvitacionQR,
+        on_delete=models.PROTECT,
+        related_name="cambios_duracion",
+        null=True,
+        blank=True,
+    )
+
+    modificado_por = models.ForeignKey(
+        Persona,
+        on_delete=models.PROTECT,
+        related_name="cambios_duracion_realizados",
+    )
+
+    tipo = models.CharField(
+        max_length=20,
+        choices=Tipo.choices,
+    )
+
+    duracion_anterior = models.PositiveIntegerField()
+
+    duracion_nueva = models.PositiveIntegerField(
+        validators=validar_duracion(),
+    )
+
+    fecha_cambio = models.DateTimeField(
+        default=timezone.now,
+        editable=False,
+    )
+
+    class Meta:
+        ordering = ["-fecha_cambio", "-id"]
+
+    def clean(self):
+        if (
+            self.invitacion_id
+            and self.invitacion.acceso.terreno_id
+            != self.terreno_id
+        ):
+            raise ValidationError({
+                "invitacion": (
+                    "La invitacion debe pertenecer "
+                    "al terreno indicado."
+                )
+            })
+
+    def __str__(self):
+        return (
+            f"{self.tipo}: "
+            f"{self.duracion_anterior} a "
+            f"{self.duracion_nueva} minutos"
+        )
